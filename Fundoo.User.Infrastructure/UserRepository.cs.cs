@@ -15,8 +15,9 @@ public class UserRepository : IUserRepository
 
     public async Task<UserEntity?> GetByEmailAsync(string email)
     {
+        var normalized = email.Trim().ToLowerInvariant();
         return await _context.Users
-            .FirstOrDefaultAsync(u => u.Email == email);
+            .FirstOrDefaultAsync(u => u.Email.ToLower() == normalized);
     }
 
     public async Task<UserEntity?> GetByIdAsync(Guid id, CancellationToken ct = default)

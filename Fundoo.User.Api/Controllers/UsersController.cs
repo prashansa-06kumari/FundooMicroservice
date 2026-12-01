@@ -123,7 +123,7 @@ public class UsersController : ControllerBase
 
         var user = await _repository.GetByEmailAsync(email);
 
-        if (user == null)
+        if (user == null || string.IsNullOrWhiteSpace(user.PasswordHash) || user.PasswordHash == "OAUTH_GOOGLE_ACCOUNT")
         {
             return Unauthorized(new
             {
@@ -131,10 +131,21 @@ public class UsersController : ControllerBase
             });
         }
 
-        var result = _passwordHasher.VerifyHashedPassword(
-            user,
-            user.PasswordHash,
-            request.Password);
+        PasswordVerificationResult result;
+        try
+        {
+            result = _passwordHasher.VerifyHashedPassword(
+                user,
+                user.PasswordHash,
+                request.Password);
+        }
+        catch (FormatException)
+        {
+            return Unauthorized(new
+            {
+                message = "Invalid email or password."
+            });
+        }
 
         if (result == PasswordVerificationResult.Failed)
         {
@@ -600,14 +611,20 @@ public class UsersController : ControllerBase
         var (accessToken, expiryMinutes) = GenerateAccessToken(user);
         var refreshToken = GenerateRefreshToken();
 
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        if (ipAddress != null && ipAddress.Length > 45) ipAddress = ipAddress.Substring(0, 45);
+
+        var userAgent = Request.Headers.UserAgent.ToString();
+        if (userAgent.Length > 500) userAgent = userAgent.Substring(0, 500);
+
         var session = new UserSession
         {
             UserId = user.Id,
             RefreshToken = refreshToken,
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = DateTime.UtcNow.AddDays(7),
-            IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
-            UserAgent = Request.Headers.UserAgent.ToString()
+            IpAddress = ipAddress,
+            UserAgent = userAgent
         };
 
         await _repository.AddSessionAsync(session);
@@ -640,7 +657,7 @@ public class UsersController : ControllerBase
         {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Email, user.Email),
-            new Claim(ClaimTypes.Name, user.FullName)
+            new Claim(ClaimTypes.Name, user.FullName ?? user.Email)
         };
 
         var signingKey = new SymmetricSecurityKey(

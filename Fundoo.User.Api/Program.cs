@@ -158,6 +158,25 @@ try
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<UserDbContext>();
     await db.Database.ExecuteSqlRawAsync(@"
+        CREATE TABLE IF NOT EXISTS ""Users"" (
+            ""Id"" uuid NOT NULL,
+            ""FirstName"" text NULL,
+            ""LastName"" text NULL,
+            ""FullName"" text NOT NULL DEFAULT '',
+            ""Email"" text NOT NULL,
+            ""PasswordHash"" text NOT NULL,
+            ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW(),
+            ""AuthProvider"" text NOT NULL DEFAULT 'Local',
+            ""ExternalProviderId"" text NULL,
+            ""IsTwoFactorEnabled"" boolean NOT NULL DEFAULT FALSE,
+            ""TwoFactorSecret"" text NULL,
+            ""TwoFactorCode"" text NULL,
+            ""TwoFactorExpiryUtc"" timestamp with time zone NULL,
+            ""ResetPasswordToken"" text NULL,
+            ""ResetPasswordExpiryUtc"" timestamp with time zone NULL,
+            CONSTRAINT ""PK_Users"" PRIMARY KEY (""Id"")
+        );
+
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FirstName"" text NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""LastName"" text NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FullName"" text NULL;
@@ -169,6 +188,7 @@ try
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TwoFactorExpiryUtc"" timestamp with time zone NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ResetPasswordToken"" text NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ResetPasswordExpiryUtc"" timestamp with time zone NULL;
+        CREATE INDEX IF NOT EXISTS ""IX_Users_Email"" ON ""Users"" (""Email"");
 
         CREATE TABLE IF NOT EXISTS ""UserSessions"" (
             ""Id"" uuid NOT NULL,
@@ -228,13 +248,15 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// Explicit UseRouting after path rewrite so rewritten paths (/api/auth -> /api/v1/auth) match controllers
+app.UseRouting();
+
 app.MapGet("/health", () => Results.Ok(new
 {
     service = "Fundoo.User.Api",
     status = "Healthy"
 }));
 
-app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 

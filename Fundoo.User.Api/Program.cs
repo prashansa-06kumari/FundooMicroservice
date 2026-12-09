@@ -155,17 +155,14 @@ builder.Services
             };
     });
 
-// Role-Based Access Control (RBAC) Policies
+// Role-Based Access Control (RBAC) Policies (User & Admin only)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", policy =>
         policy.RequireRole(Roles.Admin));
 
-    options.AddPolicy("ModeratorOrAdmin", policy =>
-        policy.RequireRole(Roles.Moderator, Roles.Admin));
-
-    options.AddPolicy("UserOrAbove", policy =>
-        policy.RequireRole(Roles.User, Roles.Moderator, Roles.Admin));
+    options.AddPolicy("UserOrAdmin", policy =>
+        policy.RequireRole(Roles.User, Roles.Admin));
 });
 
 var app = builder.Build();
@@ -227,6 +224,37 @@ try
         CREATE UNIQUE INDEX IF NOT EXISTS ""IX_UserSessions_RefreshToken"" ON ""UserSessions"" (""RefreshToken"");
         CREATE INDEX IF NOT EXISTS ""IX_UserSessions_UserId"" ON ""UserSessions"" (""UserId"");
     ");
+
+    // Optional secure Admin seeding from server config / Kubernetes Secret env vars (Admin:SeedEmail & Admin:SeedPassword)
+    var seedAdminEmail = builder.Configuration["Admin:SeedEmail"]?.Trim().ToLowerInvariant();
+    var seedAdminPassword = builder.Configuration["Admin:SeedPassword"];
+    if (!string.IsNullOrWhiteSpace(seedAdminEmail) && !string.IsNullOrWhiteSpace(seedAdminPassword))
+    {
+        var existingAdmin = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == seedAdminEmail);
+        if (existingAdmin == null)
+        {
+            var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<UserEntity>>();
+            var adminUser = new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                FirstName = "System",
+                LastName = "Admin",
+                FullName = "System Admin",
+                Email = seedAdminEmail,
+                Role = Roles.Admin,
+                AuthProvider = "Local",
+                CreatedAt = DateTime.UtcNow
+            };
+            adminUser.PasswordHash = hasher.HashPassword(adminUser, seedAdminPassword);
+            db.Users.Add(adminUser);
+            await db.SaveChangesAsync();
+        }
+        else if (existingAdmin.Role != Roles.Admin)
+        {
+            existingAdmin.Role = Roles.Admin;
+            await db.SaveChangesAsync();
+        }
+    }
 }
 catch (Exception ex)
 {

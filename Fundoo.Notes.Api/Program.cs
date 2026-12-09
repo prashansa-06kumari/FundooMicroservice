@@ -140,21 +140,15 @@ builder.Services
             };
     });
 
-// Role-Based Access Control (RBAC) Policies
+// Role-Based Access Control (RBAC) Policies (User & Admin only)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", policy =>
         policy.RequireRole(Fundoo.Notes.Domain.Common.Roles.Admin));
 
-    options.AddPolicy("ModeratorOrAdmin", policy =>
-        policy.RequireRole(
-            Fundoo.Notes.Domain.Common.Roles.Moderator,
-            Fundoo.Notes.Domain.Common.Roles.Admin));
-
     options.AddPolicy("NotesAccess", policy =>
         policy.RequireRole(
             Fundoo.Notes.Domain.Common.Roles.User,
-            Fundoo.Notes.Domain.Common.Roles.Moderator,
             Fundoo.Notes.Domain.Common.Roles.Admin));
 });
 

@@ -14,5 +14,6 @@ public class BootstrapAdminRequest
     [EmailAddress]
     public string Email { get; set; } = string.Empty;
 
-    public string? BootstrapKey { get; set; }
+    [Required]
+    public string BootstrapKey { get; set; } = string.Empty;
 }

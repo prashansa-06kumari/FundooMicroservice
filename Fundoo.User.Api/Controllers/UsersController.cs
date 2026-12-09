@@ -76,19 +76,11 @@ public class UsersController : ControllerBase
             });
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Role) && !Roles.IsValid(request.Role))
-        {
-            return BadRequest(new
-            {
-                message = $"Invalid role '{request.Role}'. Allowed roles: {string.Join(", ", Roles.All)}."
-            });
-        }
-
         var firstName = request.FirstName.Trim();
         var lastName = request.LastName.Trim();
         var fullName = $"{firstName} {lastName}".Trim();
-        var role = string.IsNullOrWhiteSpace(request.Role) ? Roles.User : Roles.Normalize(request.Role);
 
+        // Security: Public registration ALWAYS assigns the standard User role (never Admin).
         var user = new UserEntity
         {
             Id = Guid.NewGuid(),
@@ -96,7 +88,7 @@ public class UsersController : ControllerBase
             LastName = lastName,
             FullName = fullName,
             Email = email,
-            Role = role,
+            Role = Roles.User,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -607,12 +599,9 @@ public class UsersController : ControllerBase
         if (user == null) return NotFound(new { message = "User not found." });
 
         var role = Roles.Normalize(user.Role);
-        var permissions = role switch
-        {
-            Roles.Admin => new[] { "notes:read", "notes:write", "notes:delete", "admin:users:read", "admin:users:role", "admin:notes:all", "admin:notes:force-delete" },
-            Roles.Moderator => new[] { "notes:read", "notes:write", "notes:delete", "moderation:stats" },
-            _ => new[] { "notes:read", "notes:write", "notes:delete", "collaborators:manage" }
-        };
+        var permissions = role == Roles.Admin
+            ? new[] { "notes:read", "notes:write", "notes:delete", "admin:users:read", "admin:users:role", "admin:notes:all", "admin:notes:force-delete", "admin:stats" }
+            : new[] { "notes:read", "notes:write", "notes:delete", "collaborators:manage" };
 
         return Ok(new
         {
@@ -650,7 +639,7 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// RBAC Admin-only endpoint: Assigns a role (User, Moderator, Admin) to a user.
+    /// RBAC Admin-only endpoint: Assigns a role (User or Admin) to a user.
     /// </summary>
     [Authorize(Policy = "AdminOnly")]
     [HttpPut("admin/users/{userId:guid}/role")]
@@ -686,7 +675,8 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// Bootstraps the initial Admin user when no Admin exists yet (or with a valid Admin:BootstrapKey).
+    /// One-time secure bootstrap to promote the VERY FIRST Admin when no Admin exists yet.
+    /// Always requires the server-configured Admin:BootstrapKey and permanently locks once an Admin exists.
     /// </summary>
     [AllowAnonymous]
     [HttpPost("admin/bootstrap")]
@@ -694,12 +684,23 @@ public class UsersController : ControllerBase
         [FromBody] BootstrapAdminRequest request,
         CancellationToken ct)
     {
-        var hasAdmin = await _repository.AnyAdminExistsAsync(ct);
         var configuredKey = _configuration["Admin:BootstrapKey"] ?? "FUNDOO_ADMIN_BOOTSTRAP_2026";
-
-        if (hasAdmin && !string.Equals(request.BootstrapKey?.Trim(), configuredKey, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(request.BootstrapKey) ||
+            !string.Equals(request.BootstrapKey.Trim(), configuredKey, StringComparison.Ordinal))
         {
-            return Forbid();
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Invalid bootstrap key. Only an administrator with the server bootstrap key can create the first Admin."
+            });
+        }
+
+        var hasAdmin = await _repository.AnyAdminExistsAsync(ct);
+        if (hasAdmin)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "An Admin already exists. Bootstrap is locked; ask an existing Admin to assign roles via PUT /api/v1/auth/admin/users/{userId}/role."
+            });
         }
 
         var user = await _repository.GetByEmailAsync(request.Email);
@@ -713,7 +714,7 @@ public class UsersController : ControllerBase
 
         return Ok(new
         {
-            message = $"User '{user.Email}' promoted to Admin. Please login again to receive a JWT with Admin role.",
+            message = $"User '{user.Email}' promoted to the initial Admin. Please login again to receive an Admin JWT.",
             user.Id,
             user.Email,
             role = user.Role

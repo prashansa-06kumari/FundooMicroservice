@@ -382,7 +382,7 @@ public class NotesController : ControllerBase
 
     /// <summary>
     /// RBAC Admin-only: Browse all notes across all users with pagination.
-    /// Returns 403 Forbidden for User or Moderator roles.
+    /// Returns 403 Forbidden for standard User role.
     /// </summary>
     [Authorize(Policy = "AdminOnly")]
     [HttpGet("admin/all")]
@@ -399,7 +399,7 @@ public class NotesController : ControllerBase
 
     /// <summary>
     /// RBAC Admin-only: Force-delete any note without requiring trash state.
-    /// Returns 403 Forbidden for User or Moderator roles.
+    /// Returns 403 Forbidden for standard User role.
     /// </summary>
     [Authorize(Policy = "AdminOnly")]
     [HttpDelete("admin/{id:guid}")]
@@ -411,10 +411,11 @@ public class NotesController : ControllerBase
     }
 
     /// <summary>
-    /// RBAC Moderator/Admin: View system-wide note and collaboration statistics.
+    /// RBAC Admin-only: View system-wide note and collaboration statistics.
     /// Returns 403 Forbidden for standard User role.
     /// </summary>
-    [Authorize(Policy = "ModeratorOrAdmin")]
+    [Authorize(Policy = "AdminOnly")]
+    [HttpGet("admin/stats")]
     [HttpGet("moderation/stats")]
     public async Task<IActionResult> GetModerationStats(CancellationToken ct)
     {

@@ -504,7 +504,7 @@ public class UsersController : ControllerBase
 
     [HttpPost("logout")]
     public async Task<IActionResult> Logout(
-        [FromBody] RefreshTokenRequest? request)
+        [FromBody] LogoutRequest? request = null)
     {
         if (request != null && !string.IsNullOrWhiteSpace(request.RefreshToken))
         {

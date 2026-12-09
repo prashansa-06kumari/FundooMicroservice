@@ -29,7 +29,10 @@ public class ServiceDiscoveryRegistry
         new ServiceRouteDefinition { RouteId = "labels-route", ServiceName = "notes-service", PathPattern = "/api/labels/{**catch-all}" },
         new ServiceRouteDefinition { RouteId = "collaborator-route", ServiceName = "notes-service", PathPattern = "/api/collaborator/{**catch-all}" },
         new ServiceRouteDefinition { RouteId = "collaborator-root-route", ServiceName = "notes-service", PathPattern = "/api/collaborator" },
-        new ServiceRouteDefinition { RouteId = "notifications-route", ServiceName = "notification-service", PathPattern = "/api/notifications/{**catch-all}" }
+        new ServiceRouteDefinition { RouteId = "notifications-route", ServiceName = "notification-service", PathPattern = "/api/notifications/{**catch-all}" },
+        new ServiceRouteDefinition { RouteId = "swagger-user-route", ServiceName = "user-service", PathPattern = "/swagger-user/{**catch-all}", RewritePattern = "/swagger/{**catch-all}" },
+        new ServiceRouteDefinition { RouteId = "swagger-notes-route", ServiceName = "notes-service", PathPattern = "/swagger-notes/{**catch-all}", RewritePattern = "/swagger/{**catch-all}" },
+        new ServiceRouteDefinition { RouteId = "swagger-notification-route", ServiceName = "notification-service", PathPattern = "/swagger-notification/{**catch-all}", RewritePattern = "/swagger/{**catch-all}" }
     };
 
     public event Action? Changed;

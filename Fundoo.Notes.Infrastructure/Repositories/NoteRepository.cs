@@ -678,4 +678,105 @@ public class NoteRepository : INoteRepository
             });
         }
     }
+
+    public async Task<PagedResult<Note>> GetAllAdminPagedAsync(
+        int pageNumber,
+        int pageSize,
+        CancellationToken ct)
+    {
+        pageNumber = Math.Max(1, pageNumber);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        await using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(ct);
+
+        const string countSql = @"SELECT COUNT(*) FROM ""Notes"";";
+        int totalCount;
+        await using (var countCmd = new NpgsqlCommand(countSql, connection))
+        {
+            totalCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct));
+        }
+
+        if (totalCount == 0)
+        {
+            return PagedResult<Note>.Create(
+                Array.Empty<Note>(), 0, pageNumber, pageSize, "No notes exist in the system.");
+        }
+
+        var offset = (pageNumber - 1) * pageSize;
+        const string dataSql = """
+            SELECT *
+            FROM "Notes"
+            ORDER BY "UpdatedAtUtc" DESC
+            LIMIT @Limit OFFSET @Offset;
+            """;
+
+        var notes = new List<Note>();
+        await using (var dataCmd = new NpgsqlCommand(dataSql, connection))
+        {
+            dataCmd.Parameters.AddWithValue("Limit", pageSize);
+            dataCmd.Parameters.AddWithValue("Offset", offset);
+
+            await using var reader = await dataCmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                notes.Add(ReadNote(reader));
+            }
+        }
+
+        if (notes.Count > 0)
+        {
+            await LoadLabelsAsync(connection, notes, ct);
+            await LoadCollaboratorsAsync(connection, notes, ct);
+        }
+
+        var message = notes.Count == 0 ? "No notes available on this page." : null;
+        return PagedResult<Note>.Create(notes, totalCount, pageNumber, pageSize, message);
+    }
+
+    public async Task<bool> ForceDeleteAdminAsync(Guid id, CancellationToken ct)
+    {
+        const string sql = """
+            DELETE FROM "Notes"
+            WHERE "Id" = @Id;
+            """;
+
+        await using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(ct);
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("Id", id);
+
+        return await command.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    public async Task<ModerationStats> GetModerationStatsAsync(CancellationToken ct)
+    {
+        const string sql = """
+            SELECT
+                (SELECT COUNT(*) FROM "Notes") AS total_notes,
+                (SELECT COUNT(*) FROM "Notes" WHERE "IsArchived" = TRUE) AS archived_notes,
+                (SELECT COUNT(*) FROM "Notes" WHERE "IsTrashed" = TRUE) AS trashed_notes,
+                (SELECT COUNT(*) FROM "Collaborators") AS total_collaborations;
+            """;
+
+        await using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(ct);
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+
+        if (!await reader.ReadAsync(ct))
+        {
+            return new ModerationStats();
+        }
+
+        return new ModerationStats
+        {
+            TotalNotes = Convert.ToInt32(reader["total_notes"]),
+            ArchivedNotes = Convert.ToInt32(reader["archived_notes"]),
+            TrashedNotes = Convert.ToInt32(reader["trashed_notes"]),
+            TotalCollaborations = Convert.ToInt32(reader["total_collaborations"])
+        };
+    }
 }

@@ -1,0 +1,19 @@
+# SigNoz Helm values for K3s (Exposes SigNoz UI on NodePort 30301)
+# Usage:
+#   helm repo add signoz https://charts.signoz.io
+#   helm repo update
+#   helm upgrade --install signoz signoz/signoz -n platform --create-namespace -f k8s/signoz-values.yaml
+signoz:
+  service:
+    type: NodePort
+    nodePort: 30301
+  ingress:
+    enabled: false
+
+otelCollector:
+  service:
+    type: ClusterIP
+
+clickhouse:
+  persistence:
+    size: 10Gi

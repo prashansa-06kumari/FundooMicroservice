@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Text;
 using FluentValidation;
 using FluentValidation.AspNetCore;
 using Fundoo.Notes.Api.Middleware;
+using Fundoo.Notes.Api.Telemetry;
 using Fundoo.Notes.Api.Validators;
 using Fundoo.Notes.Application.Interfaces;
 using Fundoo.Notes.Infrastructure.Data;
@@ -16,6 +18,9 @@ var builder = WebApplication.CreateBuilder(args);
 // Configure NLog
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Configure OpenTelemetry (Traces, Metrics, Logs -> SigNoz / OTLP)
+builder.AddFundooTelemetry();
 
 // Controllers and FluentValidation
 builder.Services.AddControllers();
@@ -128,13 +133,30 @@ builder.Services
                 IssuerSigningKey = new SymmetricSecurityKey(
                     Encoding.UTF8.GetBytes(jwtKey)),
 
+                RoleClaimType = ClaimTypes.Role,
+
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.FromMinutes(2)
             };
     });
 
-// Authorization
-builder.Services.AddAuthorization();
+// Role-Based Access Control (RBAC) Policies
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("AdminOnly", policy =>
+        policy.RequireRole(Fundoo.Notes.Domain.Common.Roles.Admin));
+
+    options.AddPolicy("ModeratorOrAdmin", policy =>
+        policy.RequireRole(
+            Fundoo.Notes.Domain.Common.Roles.Moderator,
+            Fundoo.Notes.Domain.Common.Roles.Admin));
+
+    options.AddPolicy("NotesAccess", policy =>
+        policy.RequireRole(
+            Fundoo.Notes.Domain.Common.Roles.User,
+            Fundoo.Notes.Domain.Common.Roles.Moderator,
+            Fundoo.Notes.Domain.Common.Roles.Admin));
+});
 
 var app = builder.Build();
 
@@ -215,8 +237,6 @@ app.MapGet("/health", () => Results.Ok(new
 }));
 
 // Middleware
-app.UseHttpsRedirection();
-
 app.UseAuthentication();
 app.UseAuthorization();
 

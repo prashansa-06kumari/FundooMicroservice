@@ -17,4 +17,9 @@ public interface INoteRepository
     Task<bool> SetTrashedAsync(Guid id, Guid userId, bool trashed, CancellationToken ct);
     Task<bool> AddLabelAsync(Guid noteId, Guid labelId, Guid userId, CancellationToken ct);
     Task<bool> RemoveLabelAsync(Guid noteId, Guid labelId, Guid userId, CancellationToken ct);
+
+    // RBAC Admin / Moderator Operations
+    Task<PagedResult<Note>> GetAllAdminPagedAsync(int pageNumber, int pageSize, CancellationToken ct);
+    Task<bool> ForceDeleteAdminAsync(Guid id, CancellationToken ct);
+    Task<ModerationStats> GetModerationStatsAsync(CancellationToken ct);
 }

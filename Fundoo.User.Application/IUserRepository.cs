@@ -12,6 +12,10 @@ public interface IUserRepository
 
     Task UpdateUserAsync(UserEntity user, CancellationToken ct = default);
 
+    Task<List<UserEntity>> GetAllUsersAsync(CancellationToken ct = default);
+
+    Task<bool> AnyAdminExistsAsync(CancellationToken ct = default);
+
     // Session Management
     Task AddSessionAsync(UserSession session, CancellationToken ct = default);
 

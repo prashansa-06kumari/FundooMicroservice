@@ -40,6 +40,19 @@ public class UserRepository : IUserRepository
         await _context.SaveChangesAsync(ct);
     }
 
+    public async Task<List<UserEntity>> GetAllUsersAsync(CancellationToken ct = default)
+    {
+        return await _context.Users
+            .OrderByDescending(u => u.CreatedAt)
+            .ToListAsync(ct);
+    }
+
+    public async Task<bool> AnyAdminExistsAsync(CancellationToken ct = default)
+    {
+        return await _context.Users
+            .AnyAsync(u => u.Role == Roles.Admin, ct);
+    }
+
     public async Task AddSessionAsync(UserSession session, CancellationToken ct = default)
     {
         await _context.UserSessions.AddAsync(session, ct);

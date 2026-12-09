@@ -30,6 +30,9 @@ public class UserEntity
 
     public string? ExternalProviderId { get; set; }
 
+    // RBAC Role (User, Moderator, Admin)
+    public string Role { get; set; } = Roles.User;
+
     // Password Reset Fields
     public string? ResetPasswordToken { get; set; }
 

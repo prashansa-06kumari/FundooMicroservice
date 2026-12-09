@@ -1,6 +1,7 @@
 using Fundoo.Notification.Api.Middleware;
 using Fundoo.Notification.Api.Security;
 using Fundoo.Notification.Api.Services;
+using Fundoo.Notification.Api.Telemetry;
 using Fundoo.Notification.Infrastructure;
 using Microsoft.OpenApi.Models;
 using NLog.Web;
@@ -10,6 +11,9 @@ var builder = WebApplication.CreateBuilder(args);
 // Configure NLog
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Configure OpenTelemetry (Traces, Metrics, Logs -> SigNoz / OTLP)
+builder.AddFundooTelemetry();
 
 builder.Services.AddNotificationInfrastructure(builder.Configuration);
 
@@ -43,13 +47,13 @@ var app = builder.Build();
 // Global Exception Handling Middleware
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+app.UseSwagger();
+app.UseSwaggerUI();
 
-app.UseHttpsRedirection();
 app.MapControllers();
-app.MapGet("/health", () => Results.Ok("Healthy"));
+app.MapGet("/health", () => Results.Ok(new
+{
+    service = "Fundoo.Notification.Api",
+    status = "Healthy"
+}));
 app.Run();

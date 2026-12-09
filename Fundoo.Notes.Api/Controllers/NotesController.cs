@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Fundoo.Notes.Api.Contracts;
+using Fundoo.Notes.Api.Telemetry;
 using Fundoo.Notes.Application.Interfaces;
 using Fundoo.Notes.Domain.Common;
 using Fundoo.Notes.Domain.Entities;
@@ -10,7 +11,7 @@ namespace Fundoo.Notes.Api.Controllers;
 
 [ApiController]
 [Route("api/notes")]
-[Authorize]
+[Authorize(Policy = "NotesAccess")]
 public class NotesController : ControllerBase
 {
     private readonly INoteRepository _notes;
@@ -53,6 +54,10 @@ public class NotesController : ControllerBase
         };
 
         await _notes.CreateAsync(note, ct);
+        OpenTelemetryExtensions.NotesCreatedCounter.Add(1);
+        using var activity = OpenTelemetryExtensions.ActivitySource.StartActivity("note.create");
+        activity?.SetTag("note.id", note.Id.ToString());
+        activity?.SetTag("user.id", userId.Value.ToString());
 
         return CreatedAtAction(
             nameof(GetById),
@@ -60,14 +65,7 @@ public class NotesController : ControllerBase
             note);
     }
 
-    /// <summary>
-    /// Gets notes for the current user with pagination, keyword search, and label filtering.
-    /// Supports:
-    /// - Expectation 1: Manageable pagination batches (pageNumber, pageSize up to 100).
-    /// - Expectation 2 & 3: Finding notes by title or content.
-    /// - Expectation 4 & 5: Filtering by label and combined search.
-    /// - Expectation 6 & 7: Handling empty results, invalid page/size values, and large batches.
-    /// </summary>
+    
     [HttpGet]
     public async Task<IActionResult> GetAll(
         [FromQuery] NoteQueryRequest? queryParams,
@@ -115,14 +113,17 @@ public class NotesController : ControllerBase
             IsTrashed = queryParams?.IsTrashed ?? false
         };
 
+        using var activity = OpenTelemetryExtensions.ActivitySource.StartActivity("note.search");
+        activity?.SetTag("search.page", filter.PageNumber);
+        activity?.SetTag("search.size", filter.PageSize);
+        activity?.SetTag("search.query", filter.Query ?? "");
+        OpenTelemetryExtensions.NotesSearchedCounter.Add(1);
+
         var result = await _notes.GetPagedAsync(userId.Value, filter, ct);
         return Ok(result);
     }
 
-    /// <summary>
-    /// Dedicated search endpoint across title, content, and labels with pagination.
-    /// Supports Expectations 2, 3, 5, 6, 7.
-    /// </summary>
+   
     [HttpGet("search")]
     public async Task<IActionResult> Search(
         [FromQuery] string? query = null,
@@ -163,14 +164,17 @@ public class NotesController : ControllerBase
             IsTrashed = false
         };
 
+        using var activity = OpenTelemetryExtensions.ActivitySource.StartActivity("note.search");
+        activity?.SetTag("search.page", filter.PageNumber);
+        activity?.SetTag("search.size", filter.PageSize);
+        activity?.SetTag("search.query", filter.Query ?? "");
+        OpenTelemetryExtensions.NotesSearchedCounter.Add(1);
+
         var result = await _notes.GetPagedAsync(userId.Value, filter, ct);
         return Ok(result);
     }
 
-    /// <summary>
-    /// Dedicated endpoint to browse notes associated with a specific label name.
-    /// Supports Expectations 4 and 5 (filtering by label and optional keyword search within that label).
-    /// </summary>
+    
     [HttpGet("by-label/{labelName}")]
     public async Task<IActionResult> GetByLabelName(
         string labelName,
@@ -206,6 +210,12 @@ public class NotesController : ControllerBase
             IsArchived = false,
             IsTrashed = false
         };
+
+        using var activity = OpenTelemetryExtensions.ActivitySource.StartActivity("note.search");
+        activity?.SetTag("search.page", filter.PageNumber);
+        activity?.SetTag("search.size", filter.PageSize);
+        activity?.SetTag("search.query", filter.Query ?? "");
+        OpenTelemetryExtensions.NotesSearchedCounter.Add(1);
 
         var result = await _notes.GetPagedAsync(userId.Value, filter, ct);
         return Ok(result);
@@ -335,8 +345,7 @@ public class NotesController : ControllerBase
             : NotFound();
     }
 
-    // Word file specifies PUT for attaching a label.
-    // POST is retained for backward compatibility with the old route.
+    
     [HttpPut("{noteId:guid}/labels/{labelId:guid}")]
     [HttpPost("{noteId:guid}/labels/{labelId:guid}")]
     public async Task<IActionResult> AddLabel(
@@ -369,5 +378,46 @@ public class NotesController : ControllerBase
             noteId, labelId, userId.Value, ct)
             ? NoContent()
             : NotFound();
+    }
+
+    /// <summary>
+    /// RBAC Admin-only: Browse all notes across all users with pagination.
+    /// Returns 403 Forbidden for User or Moderator roles.
+    /// </summary>
+    [Authorize(Policy = "AdminOnly")]
+    [HttpGet("admin/all")]
+    public async Task<IActionResult> AdminGetAllNotes(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        if (pageNumber < 1) return BadRequest(new { message = "Invalid page number. Page number must be 1 or greater." });
+        if (pageSize < 1 || pageSize > 100) return BadRequest(new { message = "Page size must be between 1 and 100." });
+
+        return Ok(await _notes.GetAllAdminPagedAsync(pageNumber, pageSize, ct));
+    }
+
+    /// <summary>
+    /// RBAC Admin-only: Force-delete any note without requiring trash state.
+    /// Returns 403 Forbidden for User or Moderator roles.
+    /// </summary>
+    [Authorize(Policy = "AdminOnly")]
+    [HttpDelete("admin/{id:guid}")]
+    public async Task<IActionResult> AdminForceDelete(Guid id, CancellationToken ct)
+    {
+        return await _notes.ForceDeleteAdminAsync(id, ct)
+            ? NoContent()
+            : NotFound(new { message = "Note not found." });
+    }
+
+    /// <summary>
+    /// RBAC Moderator/Admin: View system-wide note and collaboration statistics.
+    /// Returns 403 Forbidden for standard User role.
+    /// </summary>
+    [Authorize(Policy = "ModeratorOrAdmin")]
+    [HttpGet("moderation/stats")]
+    public async Task<IActionResult> GetModerationStats(CancellationToken ct)
+    {
+        return Ok(await _notes.GetModerationStatsAsync(ct));
     }
 }

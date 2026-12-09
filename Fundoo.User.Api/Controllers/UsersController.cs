@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Fundoo.User.Api.Models;
 using Fundoo.User.Api.Services;
+using Fundoo.User.Api.Telemetry;
 using Fundoo.User.Application;
 using Fundoo.User.Domain;
 using Microsoft.AspNetCore.Authorization;
@@ -61,7 +62,9 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Register(
         [FromBody] RegisterRequest request)
     {
+        using var activity = OpenTelemetryExtensions.ActivitySource.StartActivity("user.register");
         var email = request.Email.Trim().ToLowerInvariant();
+        activity?.SetTag("user.email_domain", email.Contains('@') ? email.Split('@')[1] : "unknown");
 
         var existingUser = await _repository.GetByEmailAsync(email);
 
@@ -84,6 +87,7 @@ public class UsersController : ControllerBase
             LastName = lastName,
             FullName = fullName,
             Email = email,
+            Role = Roles.User,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -91,6 +95,9 @@ public class UsersController : ControllerBase
             _passwordHasher.HashPassword(user, request.Password);
 
         await _repository.CreateAsync(user);
+        OpenTelemetryExtensions.UserRegistrationsCounter.Add(1, new KeyValuePair<string, object?>("role", user.Role));
+        activity?.SetTag("user.id", user.Id.ToString());
+        activity?.SetTag("user.role", user.Role);
 
         // Publish event to Kafka for Notification Service
         var eventPayload = JsonSerializer.Serialize(new
@@ -101,6 +108,7 @@ public class UsersController : ControllerBase
             firstName = user.FirstName,
             lastName = user.LastName,
             fullName = user.FullName,
+            role = user.Role,
             timestamp = DateTime.UtcNow
         });
         await _kafkaProducer.ProduceAsync("user-events", user.Id.ToString(), eventPayload);
@@ -111,7 +119,8 @@ public class UsersController : ControllerBase
             user.Id,
             user.FirstName,
             user.LastName,
-            user.Email
+            user.Email,
+            user.Role
         });
     }
 
@@ -119,12 +128,14 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Login(
         [FromBody] LoginRequest request)
     {
+        using var activity = OpenTelemetryExtensions.ActivitySource.StartActivity("user.login");
         var email = request.Email.Trim().ToLowerInvariant();
 
         var user = await _repository.GetByEmailAsync(email);
 
         if (user == null || string.IsNullOrWhiteSpace(user.PasswordHash) || user.PasswordHash == "OAUTH_GOOGLE_ACCOUNT")
         {
+            OpenTelemetryExtensions.UserLoginFailuresCounter.Add(1);
             return Unauthorized(new
             {
                 message = "Invalid email or password."
@@ -141,6 +152,7 @@ public class UsersController : ControllerBase
         }
         catch (FormatException)
         {
+            OpenTelemetryExtensions.UserLoginFailuresCounter.Add(1);
             return Unauthorized(new
             {
                 message = "Invalid email or password."
@@ -149,11 +161,16 @@ public class UsersController : ControllerBase
 
         if (result == PasswordVerificationResult.Failed)
         {
+            OpenTelemetryExtensions.UserLoginFailuresCounter.Add(1);
             return Unauthorized(new
             {
                 message = "Invalid email or password."
             });
         }
+
+        OpenTelemetryExtensions.UserLoginsCounter.Add(1, new KeyValuePair<string, object?>("role", Roles.Normalize(user.Role)));
+        activity?.SetTag("user.id", user.Id.ToString());
+        activity?.SetTag("user.role", Roles.Normalize(user.Role));
 
         // Check if 2FA is enabled (Google Authenticator)
         if (user.IsTwoFactorEnabled)
@@ -561,8 +578,136 @@ public class UsersController : ControllerBase
             message = "Token refreshed successfully!",
             accessToken,
             refreshToken = newRefreshToken,
+            role = Roles.Normalize(user.Role),
             expiresInMinutes = expiryMinutes,
             expiresAtUtc = newSession.ExpiresAt
+        });
+    }
+
+    /// <summary>
+    /// Returns the authenticated user's identity, RBAC role, and effective permissions.
+    /// </summary>
+    [Authorize]
+    [HttpGet("me")]
+    public async Task<IActionResult> Me()
+    {
+        var userId = CurrentUserId();
+        if (userId == null) return Unauthorized();
+
+        var user = await _repository.GetByIdAsync(userId.Value);
+        if (user == null) return NotFound(new { message = "User not found." });
+
+        var role = Roles.Normalize(user.Role);
+        var permissions = role switch
+        {
+            Roles.Admin => new[] { "notes:read", "notes:write", "notes:delete", "admin:users:read", "admin:users:role", "admin:notes:all", "admin:notes:force-delete" },
+            Roles.Moderator => new[] { "notes:read", "notes:write", "notes:delete", "moderation:stats" },
+            _ => new[] { "notes:read", "notes:write", "notes:delete", "collaborators:manage" }
+        };
+
+        return Ok(new
+        {
+            user.Id,
+            user.Email,
+            user.FirstName,
+            user.LastName,
+            user.FullName,
+            role,
+            permissions
+        });
+    }
+
+    /// <summary>
+    /// RBAC Admin-only endpoint: Lists all registered users and their roles.
+    /// Returns 403 Forbidden for non-Admin users.
+    /// </summary>
+    [Authorize(Policy = "AdminOnly")]
+    [HttpGet("admin/users")]
+    public async Task<IActionResult> GetAllUsersForAdmin(CancellationToken ct)
+    {
+        var users = await _repository.GetAllUsersAsync(ct);
+        return Ok(users.Select(u => new
+        {
+            u.Id,
+            u.Email,
+            u.FirstName,
+            u.LastName,
+            u.FullName,
+            role = Roles.Normalize(u.Role),
+            u.AuthProvider,
+            u.IsTwoFactorEnabled,
+            u.CreatedAt
+        }));
+    }
+
+    /// <summary>
+    /// RBAC Admin-only endpoint: Assigns a role (User, Moderator, Admin) to a user.
+    /// </summary>
+    [Authorize(Policy = "AdminOnly")]
+    [HttpPut("admin/users/{userId:guid}/role")]
+    public async Task<IActionResult> UpdateUserRole(
+        Guid userId,
+        [FromBody] UpdateUserRoleRequest request,
+        CancellationToken ct)
+    {
+        if (!Roles.IsValid(request.Role))
+        {
+            return BadRequest(new
+            {
+                message = $"Invalid role '{request.Role}'. Allowed roles: {string.Join(", ", Roles.All)}."
+            });
+        }
+
+        var user = await _repository.GetByIdAsync(userId, ct);
+        if (user == null)
+        {
+            return NotFound(new { message = "User not found." });
+        }
+
+        user.Role = Roles.Normalize(request.Role);
+        await _repository.UpdateUserAsync(user, ct);
+
+        return Ok(new
+        {
+            message = $"User '{user.Email}' role updated to '{user.Role}'. Re-login to receive an updated JWT with the new role claim.",
+            user.Id,
+            user.Email,
+            role = user.Role
+        });
+    }
+
+    /// <summary>
+    /// Bootstraps the initial Admin user when no Admin exists yet (or with a valid Admin:BootstrapKey).
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("admin/bootstrap")]
+    public async Task<IActionResult> BootstrapAdmin(
+        [FromBody] BootstrapAdminRequest request,
+        CancellationToken ct)
+    {
+        var hasAdmin = await _repository.AnyAdminExistsAsync(ct);
+        var configuredKey = _configuration["Admin:BootstrapKey"] ?? "FUNDOO_ADMIN_BOOTSTRAP_2026";
+
+        if (hasAdmin && !string.Equals(request.BootstrapKey?.Trim(), configuredKey, StringComparison.Ordinal))
+        {
+            return Forbid();
+        }
+
+        var user = await _repository.GetByEmailAsync(request.Email);
+        if (user == null)
+        {
+            return NotFound(new { message = $"User '{request.Email}' not found. Please register first." });
+        }
+
+        user.Role = Roles.Admin;
+        await _repository.UpdateUserAsync(user, ct);
+
+        return Ok(new
+        {
+            message = $"User '{user.Email}' promoted to Admin. Please login again to receive a JWT with Admin role.",
+            user.Id,
+            user.Email,
+            role = user.Role
         });
     }
 
@@ -634,6 +779,7 @@ public class UsersController : ControllerBase
             message = "Login successful!",
             accessToken,
             refreshToken,
+            role = Roles.Normalize(user.Role),
             expiresInMinutes = expiryMinutes,
             expiresAtUtc = session.ExpiresAt
         });
@@ -653,11 +799,15 @@ public class UsersController : ControllerBase
         var expiryMinutes = int.Parse(
             _configuration["Jwt:ExpiryMinutes"] ?? "60");
 
+        var role = Roles.Normalize(user.Role);
+
         var claims = new[]
         {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Email, user.Email),
-            new Claim(ClaimTypes.Name, user.FullName ?? user.Email)
+            new Claim(ClaimTypes.Name, user.FullName ?? user.Email),
+            new Claim(ClaimTypes.Role, role),
+            new Claim("role", role)
         };
 
         var signingKey = new SymmetricSecurityKey(

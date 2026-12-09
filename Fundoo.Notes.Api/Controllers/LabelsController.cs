@@ -9,7 +9,7 @@ namespace Fundoo.Notes.Api.Controllers;
 
 [ApiController]
 [Route("api/labels")]
-[Authorize]
+[Authorize(Policy = "NotesAccess")]
 public class LabelsController : ControllerBase
 {
     private readonly ILabelRepository _labels;

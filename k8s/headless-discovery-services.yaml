@@ -1,0 +1,40 @@
+# Headless Services for Kubernetes DNS Multi-Pod Service Discovery + Load Balancing
+# Allows Gateway DNS lookup to resolve every individual Pod IP for RoundRobin / LeastRequests
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service-headless
+  namespace: default
+spec:
+  clusterIP: None
+  selector:
+    app: user-api
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notes-service-headless
+  namespace: default
+spec:
+  clusterIP: None
+  selector:
+    app: notes-api
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service-headless
+  namespace: default
+spec:
+  clusterIP: None
+  selector:
+    app: notification-api
+  ports:
+    - port: 80
+      targetPort: 8080

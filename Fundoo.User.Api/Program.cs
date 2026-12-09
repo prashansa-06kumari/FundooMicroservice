@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Text;
 using FluentValidation;
 using FluentValidation.AspNetCore;
 using Fundoo.User.Api.Middleware;
+using Fundoo.User.Api.Telemetry;
 using Fundoo.User.Api.Validators;
 using Fundoo.User.Application;
 using Fundoo.User.Domain;
@@ -19,6 +21,9 @@ var builder = WebApplication.CreateBuilder(args);
 // Configure NLog
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Configure OpenTelemetry (Traces, Metrics, Logs -> SigNoz / OTLP)
+builder.AddFundooTelemetry();
 
 // Add Controllers and FluentValidation
 builder.Services.AddControllers();
@@ -143,12 +148,25 @@ builder.Services
                 IssuerSigningKey = new SymmetricSecurityKey(
                     Encoding.UTF8.GetBytes(jwtKey)),
 
+                RoleClaimType = ClaimTypes.Role,
+
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.FromMinutes(1)
             };
     });
 
-builder.Services.AddAuthorization();
+// Role-Based Access Control (RBAC) Policies
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("AdminOnly", policy =>
+        policy.RequireRole(Roles.Admin));
+
+    options.AddPolicy("ModeratorOrAdmin", policy =>
+        policy.RequireRole(Roles.Moderator, Roles.Admin));
+
+    options.AddPolicy("UserOrAbove", policy =>
+        policy.RequireRole(Roles.User, Roles.Moderator, Roles.Admin));
+});
 
 var app = builder.Build();
 
@@ -168,6 +186,7 @@ try
             ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW(),
             ""AuthProvider"" text NOT NULL DEFAULT 'Local',
             ""ExternalProviderId"" text NULL,
+            ""Role"" text NOT NULL DEFAULT 'User',
             ""IsTwoFactorEnabled"" boolean NOT NULL DEFAULT FALSE,
             ""TwoFactorSecret"" text NULL,
             ""TwoFactorCode"" text NULL,
@@ -182,6 +201,7 @@ try
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""FullName"" text NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""AuthProvider"" text NOT NULL DEFAULT 'Local';
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""ExternalProviderId"" text NULL;
+        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""Role"" text NOT NULL DEFAULT 'User';
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""IsTwoFactorEnabled"" boolean NOT NULL DEFAULT FALSE;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TwoFactorSecret"" text NULL;
         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""TwoFactorCode"" text NULL;

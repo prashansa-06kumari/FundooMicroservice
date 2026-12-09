@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Fundoo.Notes.Api.Contracts;
+using Fundoo.Notes.Api.Telemetry;
 using Fundoo.Notes.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -7,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Fundoo.Notes.Api.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Policy = "NotesAccess")]
 public class CollaboratorsController : ControllerBase
 {
     private readonly ICollaboratorRepository _collaboratorRepository;
@@ -55,6 +56,7 @@ public class CollaboratorsController : ControllerBase
         {
             var collaborator = await _collaboratorRepository.AddCollaboratorAsync(
                 noteId, request.Email, userId.Value, ct);
+            OpenTelemetryExtensions.CollaboratorsAddedCounter.Add(1);
 
             return Created($"/api/notes/{noteId}/collaborators/{collaborator.Id}", collaborator);
         }

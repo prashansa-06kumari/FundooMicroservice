@@ -1,5 +1,6 @@
 using FluentValidation;
 using Fundoo.User.Api.Models;
+using Fundoo.User.Domain;
 
 namespace Fundoo.User.Api.Validators;
 
@@ -22,6 +23,10 @@ public class RegisterRequestValidator : AbstractValidator<RegisterRequest>
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Password is required.")
             .MinimumLength(8).WithMessage("Password must be at least 8 characters long.");
+
+        RuleFor(x => x.Role)
+            .Must(role => string.IsNullOrWhiteSpace(role) || Roles.IsValid(role))
+            .WithMessage($"Invalid role. Allowed roles: {string.Join(", ", Roles.All)}.");
     }
 }
 

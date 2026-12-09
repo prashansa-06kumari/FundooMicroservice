@@ -76,9 +76,18 @@ public class UsersController : ControllerBase
             });
         }
 
+        if (!string.IsNullOrWhiteSpace(request.Role) && !Roles.IsValid(request.Role))
+        {
+            return BadRequest(new
+            {
+                message = $"Invalid role '{request.Role}'. Allowed roles: {string.Join(", ", Roles.All)}."
+            });
+        }
+
         var firstName = request.FirstName.Trim();
         var lastName = request.LastName.Trim();
         var fullName = $"{firstName} {lastName}".Trim();
+        var role = string.IsNullOrWhiteSpace(request.Role) ? Roles.User : Roles.Normalize(request.Role);
 
         var user = new UserEntity
         {
@@ -87,7 +96,7 @@ public class UsersController : ControllerBase
             LastName = lastName,
             FullName = fullName,
             Email = email,
-            Role = Roles.User,
+            Role = role,
             CreatedAt = DateTime.UtcNow
         };
 

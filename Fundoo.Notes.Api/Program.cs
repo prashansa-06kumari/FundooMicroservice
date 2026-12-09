@@ -154,9 +154,27 @@ builder.Services.AddAuthorization(options =>
 
 var app = builder.Build();
 
-// Auto-migrate Notes, Labels, NoteLabels, and Collaborators database schema
+// Auto-create database if missing, then migrate Notes, Labels, NoteLabels, and Collaborators schema
 try
 {
+    var csBuilder = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+    var targetDb = csBuilder.Database;
+    if (!string.IsNullOrWhiteSpace(targetDb))
+    {
+        csBuilder.Database = "postgres";
+        await using var adminConn = new Npgsql.NpgsqlConnection(csBuilder.ConnectionString);
+        await adminConn.OpenAsync();
+        await using var checkCmd = new Npgsql.NpgsqlCommand("SELECT 1 FROM pg_database WHERE datname = @db", adminConn);
+        checkCmd.Parameters.AddWithValue("db", targetDb);
+        var exists = await checkCmd.ExecuteScalarAsync();
+        if (exists == null)
+        {
+            var safeDb = targetDb.Replace("\"", "");
+            await using var createCmd = new Npgsql.NpgsqlCommand($"CREATE DATABASE \"{safeDb}\";", adminConn);
+            await createCmd.ExecuteNonQueryAsync();
+        }
+    }
+
     var connFactory = app.Services.GetRequiredService<NotesConnectionFactory>();
     await using var conn = connFactory.CreateConnection();
     await conn.OpenAsync();

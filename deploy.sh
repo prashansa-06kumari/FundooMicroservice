@@ -33,6 +33,16 @@ elif sudo kubectl get svc signoz-otel-collector -n default >/dev/null 2>&1; then
 fi
 echo "Using OpenTelemetry OTLP endpoint: $OTLP_ENDPOINT"
 
+# 2.5 Auto-detect Postgres password from running postgres pod so DB connections always match
+PG_POD=$(sudo kubectl get pods --no-headers | awk '/postgres-deploy/{print $1; exit}' || true)
+PG_PASS="admin123"
+if [ -n "${PG_POD:-}" ]; then
+  DETECTED_PASS=$(sudo kubectl exec "$PG_POD" -- printenv POSTGRES_PASSWORD 2>/dev/null || true)
+  if [ -n "$DETECTED_PASS" ]; then
+    PG_PASS="$DETECTED_PASS"
+  fi
+fi
+
 # 3. Apply Kubernetes RBAC and Headless Service Discovery manifests
 sudo kubectl apply -f k8s/rbac.yaml
 sudo kubectl apply -f k8s/headless-discovery-services.yaml
@@ -63,6 +73,15 @@ build_and_deploy() {
   sudo kubectl set env "deployment/${DEPLOY_NAME}" \
     ASPNETCORE_URLS="http://+:80;http://+:8080" \
     OTEL_EXPORTER_OTLP_ENDPOINT="$OTLP_ENDPOINT"
+
+  # Auto-wire PostgreSQL connection strings (each API auto-creates its database on startup)
+  if [ "$DEPLOY_NAME" = "user-deploy" ]; then
+    sudo kubectl set env "deployment/${DEPLOY_NAME}" \
+      "ConnectionStrings__DefaultConnection=Host=postgres-service;Port=5432;Database=FundooUserDb;Username=postgres;Password=${PG_PASS}"
+  elif [ "$DEPLOY_NAME" = "notes-deploy" ]; then
+    sudo kubectl set env "deployment/${DEPLOY_NAME}" \
+      "ConnectionStrings__NotesDb=Host=postgres-service;Port=5432;Database=fundoo_notes;Username=postgres;Password=${PG_PASS}"
+  fi
 
   # Force pullPolicy IfNotPresent so K3s never tries Docker Hub for local unique tags
   sudo kubectl patch deployment "$DEPLOY_NAME" --type='json' \

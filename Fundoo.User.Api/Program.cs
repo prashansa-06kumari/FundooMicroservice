@@ -167,9 +167,27 @@ builder.Services.AddAuthorization(options =>
 
 var app = builder.Build();
 
-// Auto-migrate missing columns and tables in PostgreSQL database
+// Auto-create database if missing, then migrate missing columns and tables in PostgreSQL
 try
 {
+    var csBuilder = new Npgsql.NpgsqlConnectionStringBuilder(userConnectionString);
+    var targetDb = csBuilder.Database;
+    if (!string.IsNullOrWhiteSpace(targetDb))
+    {
+        csBuilder.Database = "postgres";
+        await using var adminConn = new Npgsql.NpgsqlConnection(csBuilder.ConnectionString);
+        await adminConn.OpenAsync();
+        await using var checkCmd = new Npgsql.NpgsqlCommand("SELECT 1 FROM pg_database WHERE datname = @db", adminConn);
+        checkCmd.Parameters.AddWithValue("db", targetDb);
+        var exists = await checkCmd.ExecuteScalarAsync();
+        if (exists == null)
+        {
+            var safeDb = targetDb.Replace("\"", "");
+            await using var createCmd = new Npgsql.NpgsqlCommand($"CREATE DATABASE \"{safeDb}\";", adminConn);
+            await createCmd.ExecuteNonQueryAsync();
+        }
+    }
+
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<UserDbContext>();
     await db.Database.ExecuteSqlRawAsync(@"
